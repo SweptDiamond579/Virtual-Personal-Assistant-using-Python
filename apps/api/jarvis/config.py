@@ -72,6 +72,19 @@ class Settings(BaseSettings):
 
     # --- integrations -----------------------------------------------------
     github_api_url: str = "https://api.github.com"
+    # Public base URL of this server, used to build OAuth redirect URIs
+    # (<public_url>/api/integrations/oauth/<provider>/callback).
+    jarvis_public_url: str = "http://localhost:8000"
+    # OAuth clients are YOUR OWN app registrations; a connector stays "not configured" without one.
+    google_oauth_client_id: str | None = None
+    google_oauth_client_secret: SecretStr | None = None
+    microsoft_oauth_client_id: str | None = None
+    microsoft_oauth_client_secret: SecretStr | None = None
+    microsoft_oauth_tenant: str = "common"
+    notion_oauth_client_id: str | None = None
+    notion_oauth_client_secret: SecretStr | None = None
+    slack_oauth_client_id: str | None = None
+    slack_oauth_client_secret: SecretStr | None = None
     smtp_host: str | None = None
     smtp_port: int = 587
     smtp_username: str | None = None

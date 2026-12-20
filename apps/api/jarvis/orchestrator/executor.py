@@ -18,6 +18,8 @@ from sqlalchemy import func, select
 from jarvis.config import get_settings
 from jarvis.db.models import Run, RunStep
 from jarvis.db.session import db_session
+from jarvis.integrations.connectors.calendar import calendar_sources
+from jarvis.integrations.connectors.oauth import connected_providers
 from jarvis.integrations.github import get_token
 from jarvis.integrations.smtp import smtp_configured
 from jarvis.logging import get_logger
@@ -41,9 +43,23 @@ class ExecOutcome:
     approval_status: str | None = None
 
 
+CONNECTOR_REQUIREMENTS = frozenset({"calendar", "calendar_write", "mail", "notion", "slack"})
+
+
 async def unmet_requirements(spec: ToolSpec, user_id: str) -> list[str]:
     missing: list[str] = []
+    connectors: set[str] | None = None
+    if spec.requires & CONNECTOR_REQUIREMENTS:
+        connectors = await connected_providers(user_id)
     for req in sorted(spec.requires):
+        if req in CONNECTOR_REQUIREMENTS and connectors is not None:
+            if req == "calendar" and not await calendar_sources(user_id):
+                missing.append("no calendar is connected (Google, Microsoft 365 or an ICS feed)")
+            elif req in ("calendar_write", "mail") and not connectors & {"google", "microsoft"}:
+                missing.append("neither Google nor Microsoft 365 is connected")
+            elif req in ("notion", "slack") and req not in connectors:
+                missing.append(f"{req.capitalize()} is not connected")
+            continue
         if req == "desktop" and await online_desktop(user_id) is None:
             missing.append("no paired desktop companion is online")
         elif req == "github" and await get_token(user_id) is None:

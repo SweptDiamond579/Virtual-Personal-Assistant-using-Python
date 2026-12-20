@@ -145,6 +145,55 @@ function Drafts() {
   );
 }
 
+interface CalendarEvent {
+  id: string;
+  title: string;
+  start: string | null;
+  end: string | null;
+  all_day: boolean;
+  location: string | null;
+  url: string | null;
+  source: string;
+}
+
+function Calendar() {
+  const { data, isLoading } = useQuery({
+    queryKey: ["calendar", 7],
+    queryFn: () => get<{ events: CalendarEvent[]; sources: string[]; errors: string[] }>("/api/calendar/upcoming?days=7"),
+    refetchInterval: 5 * 60_000,
+  });
+  return (
+    <Panel title="Calendar · next 7 days" icon={CalendarDays} actions={data?.sources.map((s) => <Chip key={s}>{s}</Chip>)}>
+      {isLoading ? (
+        <LoadingRows rows={3} />
+      ) : !data?.sources.length ? (
+        <EmptyState icon={CalendarDays} title="No calendar connected">
+          Connect Google or Microsoft 365, or add an ICS feed, in Integrations.
+        </EmptyState>
+      ) : (
+        <>
+          {data.errors.map((e) => (
+            <p key={e} className="mb-2 text-xs text-danger">{e}</p>
+          ))}
+          {data.events.length === 0 ? (
+            <p className="text-xs text-ink-3">Nothing scheduled.</p>
+          ) : (
+            <ul className="space-y-2">
+              {data.events.slice(0, 12).map((e) => (
+                <li key={`${e.source}:${e.id}:${e.start}`} className="flex items-baseline gap-2 text-xs">
+                  <span className="w-28 shrink-0 font-mono text-ink-3">{e.all_day ? e.start : dateTime(e.start)}</span>
+                  <span className="text-ink-2">{e.title}</span>
+                  {e.location && <span className="truncate text-ink-4">· {e.location}</span>}
+                </li>
+              ))}
+            </ul>
+          )}
+        </>
+      )}
+    </Panel>
+  );
+}
+
 export default function PersonalAssistant() {
   const [briefing, setBriefing] = useState<"idle" | "running" | "started">("idle");
   return (
@@ -171,11 +220,7 @@ export default function PersonalAssistant() {
         <Notes />
         <div className="flex flex-col gap-4">
           <Reminders />
-          <Panel title="Calendar" icon={CalendarDays}>
-            <EmptyState icon={CalendarDays} title="Calendar connector not yet implemented">
-              Google and Microsoft calendar access requires OAuth client credentials and is on the roadmap. Reminders above are fully functional.
-            </EmptyState>
-          </Panel>
+          <Calendar />
         </div>
         <Drafts />
       </div>
