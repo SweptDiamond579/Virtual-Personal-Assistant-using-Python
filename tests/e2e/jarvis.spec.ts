@@ -183,6 +183,23 @@ test("every workspace loads and has its heading", async () => {
   await expect(page.getByText("Daily briefing").first()).toBeVisible({ timeout: 15_000 });
 });
 
+test("connectors report their real configuration state and ICS feeds go through the SSRF guard", async () => {
+  await page.goto("/integrations/");
+  // No OAuth clients are configured in the e2e server: each connector says so and shows its redirect URI.
+  const google = page.locator("section", { has: page.getByRole("heading", { name: "Google (Calendar, Gmail)" }) });
+  await expect(google.getByText("not configured", { exact: true })).toBeVisible();
+  await expect(google.getByText("/api/integrations/oauth/google/callback", { exact: false })).toBeVisible();
+  await expect(page.getByRole("button", { name: /^Connect Google/ })).toHaveCount(0);
+  // A feed pointing at a private address is refused.
+  await page.getByLabel("Label").fill("Metadata");
+  await page.getByLabel("Feed URL").fill("http://169.254.169.254/latest.ics");
+  await page.getByRole("button", { name: "Add feed" }).click();
+  await expect(page.getByText(/blocked/i)).toBeVisible();
+  // With nothing connected the assistant says so instead of showing an empty calendar.
+  await page.goto("/assistant/");
+  await expect(page.getByText("No calendar connected")).toBeVisible();
+});
+
 test("API rejects mutations without CSRF and unauthenticated access", async ({ request }) => {
   const anon = await request.get("/api/system/status");
   expect(anon.status()).toBe(401);
@@ -209,7 +226,8 @@ test("mobile layout: bottom navigation, no horizontal overflow, core visible", a
 });
 
 test("no unexpected console errors during the whole session", async () => {
-  // 401/403s triggered deliberately by the security tests are logged as failed resources.
-  const unexpected = consoleErrors.filter((e) => !/status of 40[13]/.test(e));
+  // 401/403s triggered deliberately by the security tests, and the 400 from the deliberately
+  // blocked ICS feed, are logged by the browser as failed resources.
+  const unexpected = consoleErrors.filter((e) => !/status of 40[013]/.test(e));
   expect(unexpected).toEqual([]);
 });
