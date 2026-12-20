@@ -1,6 +1,6 @@
 "use client";
 
-import type { DesktopAction, DeviceActionResult } from "@jarvis/protocol";
+import type { DesktopAction, DeviceIdentity, SignedDeviceResult } from "@jarvis/protocol";
 import { post } from "./api";
 import { onServerEvent } from "./realtime";
 import { useJarvis } from "./store";
@@ -32,6 +32,8 @@ async function invoke<T>(cmd: string, args?: Record<string, unknown>): Promise<T
 }
 
 export const desktopInfo = () => invoke<DesktopInfo>("desktop_info");
+/** Public key only; the private key never leaves the Rust process. */
+export const deviceIdentity = () => invoke<DeviceIdentity>("device_identity");
 export const setDesktopEmergencyStop = (enabled: boolean) => invoke<boolean>("set_emergency_stop", { enabled });
 
 let started = false;
@@ -52,21 +54,21 @@ export function startDesktopBridge(): () => void {
     if (e.type !== "device.action.request") return;
     const req = e.data.request;
     if (useJarvis.getState().auth.session?.client_kind !== "desktop") return;
-    let result: DeviceActionResult;
+    let signed: SignedDeviceResult;
     try {
-      const value = await invoke<unknown>("execute_action", { action: req.action as DesktopAction });
-      result = { request_id: req.request_id, ok: true, result: value };
-    } catch (err) {
-      result = { request_id: req.request_id, ok: false, error: String(err).slice(0, 1900) };
-    }
-    try {
-      await post(`/api/devices/actions/${req.request_id}/result`, {
-        ok: result.ok,
-        result: result.result ?? null,
-        error: result.error ?? null,
+      // Rust runs the action through the local policy and signs the outcome (success or refusal).
+      signed = await invoke<SignedDeviceResult>("execute_action", {
+        requestId: req.request_id,
+        action: req.action as DesktopAction,
       });
     } catch {
-      /* request expired server-side */
+      return; // malformed request id: nothing trustworthy to report; the server request times out
+    }
+    try {
+      const { payload, signature, key_id } = signed;
+      await post(`/api/devices/actions/${req.request_id}/result`, { payload, signature, key_id });
+    } catch {
+      /* request expired server-side, or the signature was rejected (re-pair this desktop) */
     }
   });
   return () => {

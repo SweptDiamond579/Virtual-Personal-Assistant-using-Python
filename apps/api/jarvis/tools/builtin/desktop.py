@@ -22,9 +22,12 @@ async def _run(ctx: ToolContext, action: dict[str, Any], summary_ok: str) -> Too
     return ToolResult(
         ok=True,
         summary=summary_ok,
-        data={"result": res.get("result")},
+        data={"result": res.get("result"), "signed_by": res.get("signed_by")},
         verified=True,
-        verification="Result reported by the desktop companion after local execution.",
+        verification=(
+            f"Result signed by the paired desktop's device key {res.get('signed_by')} after its local policy "
+            "approved and executed the action."
+        ),
     )
 
 

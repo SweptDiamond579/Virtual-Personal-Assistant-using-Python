@@ -6,7 +6,7 @@ import { useEffect, useState } from "react";
 import { refreshAuth } from "@/components/providers";
 import { Button, Chip, ErrorNote, FieldLabel } from "@/components/ui";
 import { del, get, post } from "@/lib/api";
-import { desktopInfo, inDesktopApp, type DesktopInfo } from "@/lib/desktop-bridge";
+import { desktopInfo, deviceIdentity, inDesktopApp, type DesktopInfo } from "@/lib/desktop-bridge";
 import { useJarvis } from "@/lib/store";
 
 export function DesktopPairing() {
@@ -19,7 +19,7 @@ export function DesktopPairing() {
   const desktop = inDesktopApp();
   const { data: devices } = useQuery({
     queryKey: ["devices"],
-    queryFn: () => get<{ id: string; name: string; online: boolean; paired_at: string }[]>("/api/devices"),
+    queryFn: () => get<{ id: string; name: string; online: boolean; paired_at: string; key_id: string | null }[]>("/api/devices"),
   });
   useEffect(() => {
     if (desktop) void desktopInfo().then(setInfo).catch(() => undefined);
@@ -32,6 +32,11 @@ export function DesktopPairing() {
           <Laptop className="size-3.5 text-ink-3" aria-hidden />
           <span className="text-ink-2">{d.name}</span>
           <Chip tone={d.online ? "success" : "muted"}>{d.online ? "online" : "offline"}</Chip>
+          {d.key_id && (
+            <span className="font-mono text-[10px] text-ink-3" title="Device signing key: results from this desktop must carry its signature">
+              key {d.key_id}
+            </span>
+          )}
           <Button variant="ghost" className="ml-auto h-7 text-xs text-danger" icon={Trash2} onClick={async () => { await del(`/api/devices/${d.id}`); await qc.invalidateQueries({ queryKey: ["devices"] }); }}>
             Unpair
           </Button>
@@ -55,7 +60,13 @@ export function DesktopPairing() {
               e.preventDefault();
               setError(null);
               try {
-                await post("/api/devices/pair", { code: entered, name: info ? `${info.os} desktop` : "Desktop" });
+                const identity = await deviceIdentity();
+                await post("/api/devices/pair", {
+                  code: entered,
+                  name: info ? `${info.os} desktop` : "Desktop",
+                  public_key: identity.public_key,
+                  key_alg: identity.alg,
+                });
                 await refreshAuth();
                 await qc.invalidateQueries({ queryKey: ["devices"] });
               } catch (err) {

@@ -178,11 +178,24 @@ export interface DeviceActionRequest {
   expires_at: string;
 }
 
-export interface DeviceActionResult {
-  request_id: string;
-  ok: boolean;
-  result?: unknown;
-  error?: string;
+/**
+ * An action result signed by the desktop's Ed25519 device key (in Rust, after
+ * the local policy ran). The web UI relays it to the backend unchanged; the
+ * signature covers "jarvis.desktop.action-result.v1\n" + payload.
+ */
+export interface SignedDeviceResult {
+  /** JSON: {error, key_id, ok, request_id, result, signed_at_ms, v: 1} */
+  payload: string;
+  /** base64 Ed25519 signature */
+  signature: string;
+  key_id: string;
+}
+
+/** Public half of the desktop's device key, registered at pairing. */
+export interface DeviceIdentity {
+  alg: "ed25519";
+  public_key: string;
+  key_id: string;
 }
 
 /* ------------------------------------------------------------------ */

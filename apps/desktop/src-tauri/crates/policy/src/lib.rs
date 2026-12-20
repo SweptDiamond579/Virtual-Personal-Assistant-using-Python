@@ -13,6 +13,7 @@ pub mod audit;
 pub mod config;
 pub mod error;
 pub mod fsops;
+pub mod identity;
 pub mod launch;
 pub mod paths;
 
@@ -25,6 +26,7 @@ pub use action::DesktopAction;
 pub use audit::{AuditEntry, AuditLog, Outcome};
 pub use config::{load_or_create, ConfigError, DesktopConfig, LoadOutcome};
 pub use error::ActionError;
+pub use identity::{DeviceIdentity, DeviceKey, LoadedKey, SignedResult};
 
 use paths::{canonical_root, RelPath};
 

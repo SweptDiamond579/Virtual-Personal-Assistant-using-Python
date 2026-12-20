@@ -22,7 +22,9 @@ use tauri::webview::NewWindowResponse;
 use tauri::window::Color;
 use tauri::{App, Manager, Url, WebviewUrl, WebviewWindowBuilder};
 
-use jarvis_desktop_policy::{load_or_create, AuditLog, DesktopConfig, Engine, LoadOutcome, Outcome};
+use jarvis_desktop_policy::{
+    load_or_create, AuditLog, DesktopConfig, DeviceKey, Engine, LoadOutcome, LoadedKey, Outcome,
+};
 
 pub const MAIN_WINDOW: &str = "main";
 /// Near-black JARVIS background (#010309), shown before the page paints.
@@ -31,6 +33,8 @@ const BACKGROUND: Color = Color(0x01, 0x03, 0x09, 0xff);
 /// Shared state for commands and the tray.
 pub struct AppState {
     pub engine: Arc<Engine>,
+    /// Signs action results; the secret never leaves this process.
+    pub device_key: Arc<DeviceKey>,
     /// The JARVIS web UI URL the main window loads.
     pub url: Url,
 }
@@ -38,6 +42,11 @@ pub struct AppState {
 /// Location of the user-editable policy: `<OS config dir>/jarvis-desktop/policy.json`.
 fn policy_path(app: &App) -> tauri::Result<PathBuf> {
     Ok(app.path().config_dir()?.join("jarvis-desktop").join("policy.json"))
+}
+
+/// Location of the device key: `<app data dir>/device-key.json` (mode 0600).
+fn device_key_path(app: &App) -> tauri::Result<PathBuf> {
+    Ok(app.path().app_data_dir()?.join("device-key.json"))
 }
 
 /// Location of the audit log: `<app data dir>/audit.jsonl`.
@@ -78,6 +87,20 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
         load_error,
     );
 
+    let (device_key, key_outcome) = DeviceKey::load_or_create(&device_key_path(app)?)?;
+    engine.record(
+        "device_key_load",
+        json!({ "key_id": device_key.key_id(), "outcome": format!("{key_outcome:?}") }),
+        Outcome::Ok,
+        None,
+    );
+    if let LoadedKey::Replaced(aside) = &key_outcome {
+        eprintln!(
+            "jarvis-desktop: device key was unreadable (kept at {}); a new key was created, so pair this desktop again",
+            aside.display()
+        );
+    }
+
     let env_url = std::env::var(weburl::URL_ENV).ok();
     let (url, warnings) = weburl::resolve(env_url.as_deref(), config_url.as_deref());
     for w in warnings {
@@ -86,6 +109,7 @@ fn setup(app: &mut App) -> Result<(), Box<dyn std::error::Error>> {
 
     app.manage(AppState {
         engine,
+        device_key: Arc::new(device_key),
         url: url.clone(),
     });
     app.manage(tray::TrayState::default());
@@ -148,6 +172,7 @@ fn main() {
     tauri::Builder::default()
         .invoke_handler(tauri::generate_handler![
             commands::desktop_info,
+            commands::device_identity,
             commands::execute_action,
             commands::set_emergency_stop
         ])
@@ -184,7 +209,12 @@ mod capability_tests {
             .collect();
         assert_eq!(
             perms,
-            vec!["allow-desktop-info", "allow-execute-action", "allow-set-emergency-stop"]
+            vec![
+                "allow-desktop-info",
+                "allow-device-identity",
+                "allow-execute-action",
+                "allow-set-emergency-stop"
+            ]
         );
         assert!(perms.iter().all(|p| !p.contains(':')), "no plugin or core permissions");
 

@@ -183,6 +183,12 @@
           "markdownDescription": "Enables the desktop_info command without any pre-configured scope."
         },
         {
+          "description": "Enables the device_identity command without any pre-configured scope.",
+          "type": "string",
+          "const": "allow-device-identity",
+          "markdownDescription": "Enables the device_identity command without any pre-configured scope."
+        },
+        {
           "description": "Enables the execute_action command without any pre-configured scope.",
           "type": "string",
           "const": "allow-execute-action",
@@ -199,6 +205,12 @@
           "type": "string",
           "const": "deny-desktop-info",
           "markdownDescription": "Denies the desktop_info command without any pre-configured scope."
+        },
+        {
+          "description": "Denies the device_identity command without any pre-configured scope.",
+          "type": "string",
+          "const": "deny-device-identity",
+          "markdownDescription": "Denies the device_identity command without any pre-configured scope."
         },
         {
           "description": "Denies the execute_action command without any pre-configured scope.",
