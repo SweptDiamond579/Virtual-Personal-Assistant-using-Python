@@ -18,10 +18,11 @@ A secure, voice-controlled personal AI operating environment: a cinematic real-t
 - **Command Centre** — a procedural WebGL energy core whose nine visual states are derived only from real events (mic level, playback amplitude, running tools, pending approvals, run outcomes); streaming conversation with inline tool activity; push-to-talk voice.
 - **Orchestrator** — Claude (official Anthropic SDK, `claude-opus-5-5` by default, automatic routing of simple requests to `claude-haiku-5-5`) or any OpenAI-compatible model; streaming, structured tool calls with validation, step and daily-cost budgets, cancellation, full execution traces.
 - **Permissions & approvals** — every tool has a risk level and default policy; consequential actions pause for approval bound to the exact arguments; untrusted web content escalates later side effects to approval; one-click emergency stop.
-- **27 tools** — notes, reminders, memory, research findings, email drafts/sending, sandboxed documents, web fetch and a headless browser (SSRF-guarded), Wikipedia, weather, GitHub (repo overview, PRs, CI, issues), and desktop actions.
+- **38 tools** — notes, reminders, memory, research findings, email drafts/sending, sandboxed documents, web fetch and a headless browser (SSRF-guarded), Wikipedia, weather, GitHub (repo overview, PRs, CI, issues, draft-PR proposals), sandboxed project checks, specialist agents, desktop actions, and connectors for Google Calendar/Gmail, Microsoft 365, Notion, Slack and ICS calendar feeds (OAuth with your own app registrations; mail tools only create drafts).
 - **Memory Centre** — proposed memories need your approval; conflict detection and supersession; private memories never reach the model; edit, expire or delete anything.
 - **Automation** — DB-backed scheduler (cron or one-off), bounded multi-step workflows with dependencies and approval gates, daily-briefing and repo-health templates.
-- **Everywhere** — installable PWA for phones (approvals, chat, voice, monitoring); Tauri 2 desktop companion for Windows/macOS/Linux.
+- **Everywhere** — installable PWA for phones with Web Push (approvals, chat, voice, monitoring); Tauri 2 desktop companion for Windows/macOS/Linux whose action results are signed by a device key.
+- **Security** — optional TOTP second factor, encrypted credentials, IP-pinned SSRF guard, full audit log; optional Redis lets several API processes serve one owner.
 
 ## Quick start (local development)
 
@@ -64,7 +65,7 @@ pnpm --filter @jarvis/web build
 cd apps/api && JARVIS_ENV=production JARVIS_COOKIE_SECURE=true uv run uvicorn jarvis.main:app --host 127.0.0.1 --port 8000
 ```
 
-FastAPI serves the static web export, the API and the WebSocket from one origin. Put it behind HTTPS (see `infrastructure/deployment/Caddyfile`). Do not expose it publicly without TLS, a strong password and a reviewed configuration.
+FastAPI serves the static web export, the API and the WebSocket from one origin. To run several API processes, start Redis (`docker compose -f infrastructure/docker-compose.yml --profile multiprocess up -d redis`) and set `JARVIS_REDIS_URL` for every process. Put it behind HTTPS (see `infrastructure/deployment/Caddyfile`). Do not expose it publicly without TLS, a strong password and a reviewed configuration.
 
 ### Desktop companion
 
@@ -74,10 +75,11 @@ See [apps/desktop/README.md](apps/desktop/README.md). The desktop app loads your
 
 | Suite | Command | Current result |
 |---|---|---|
-| Backend (pytest, real PostgreSQL) | `cd apps/api && uv run pytest -q` | 94 passed, 1 live-network test skipped by default |
-| Web unit (vitest) | `cd apps/web && npx vitest run` | 42 passed |
-| End-to-end (Playwright, production build) | `npx playwright test -c tests/e2e/playwright.config.ts` | 15 passed |
-| Desktop policy (cargo) | `cd apps/desktop/src-tauri && cargo test --workspace` | 60 passed |
+| Backend (pytest, real PostgreSQL + Redis) | `cd apps/api && uv run pytest -q` | 173 passed, 1 live-network test skipped by default |
+| Backend with multi-process coordination | `TEST_WITH_REDIS=redis://127.0.0.1:6379/14 uv run pytest -q` | 172 passed, 2 skipped |
+| Web unit (vitest) | `cd apps/web && npx vitest run` | 48 passed |
+| End-to-end (Playwright, production build) | `npx playwright test -c tests/e2e/playwright.config.ts` | 16 passed |
+| Desktop (cargo) | `cd apps/desktop/src-tauri && cargo test --workspace` | 67 passed |
 
 CI (`.github/workflows/ci.yml`) runs all of these plus ruff, ESLint, type-checking, migration drift checks, `pnpm audit`, `pip-audit` and `cargo audit`.
 

@@ -10,24 +10,25 @@ set in a **local policy file that only you edit**. The backend can ask for an ac
  JARVIS backend (FastAPI, :8000)          Desktop app (this package)
  ┌───────────────────────────┐   WS/REST  ┌──────────────────────────────────────────────────────┐
  │ orchestrator proposes a   │ ─────────▶ │ WebView: JARVIS web UI (loaded from the backend)     │
- │ DeviceActionRequest       │            │   invoke("execute_action", { action })               │
+ │ DeviceActionRequest       │            │   invoke("execute_action", { requestId, action })    │
  │                           │ ◀───────── │        │ Tauri IPC (ACL: main window + loopback only) │
- │ receives DeviceActionResult│  result   │        ▼                                             │
+ │ verifies the signed result│  result   │        ▼                                             │
  └───────────────────────────┘            │ Rust: jarvis-desktop  ──▶  jarvis-desktop-policy     │
                                           │   10 s timeout,           local policy.json, path    │
-                                          │   blocking thread         checks, allowlist, e-stop, │
-                                          │                           audit log                  │
+                                          │   blocking thread,        checks, allowlist, e-stop, │
+                                          │   Ed25519 signature       audit log                  │
                                           └──────────────────────────────────────────────────────┘
 ```
 
 - The main window loads the JARVIS web UI from the backend. The web UI notices it is running inside Tauri and
-  passes along the `device.action.request` events the backend sends. It calls `execute_action`, then posts a
-  `DeviceActionResult` back to the backend.
+  passes along the `device.action.request` events the backend sends. It calls `execute_action`, which returns
+  the outcome **signed by this computer's device key**, and posts that envelope back unchanged. The backend
+  accepts it only if the signature verifies against the public key registered when this desktop was paired.
 - **The backend proposes, Rust enforces.** Rust checks every action again against the *local* policy, even
   when the backend asked for it. If the backend or the web UI is compromised, it can only do what the policy
   file allows. It cannot change the policy: no command writes it.
 - The checks run in this order:
-  1. **Tauri capability ACL** (`src-tauri/capabilities/main.json`). The three commands are granted only to the
+  1. **Tauri capability ACL** (`src-tauri/capabilities/main.json`). The four commands are granted only to the
      `main` window, and only while that window shows a page from `http://127.0.0.1:*` or `http://localhost:*`.
      `local: false` means bundled pages, such as the offline page, get nothing. The app grants no plugin or core
      permissions: there is no shell, fs, opener or dialog plugin, and no event API. `build.rs` declares an app
@@ -96,7 +97,8 @@ The web UI calls these with `import { invoke } from "@tauri-apps/api/core"`.
 | Command | Arguments | Returns |
 | --- | --- | --- |
 | `desktop_info` | none | `{ version, os, emergency_stop, policy: { apps: [{id, label}], roots: [{id, label, path, writable}], max_file_bytes } }` |
-| `execute_action` | `{ action: DesktopAction }` | Resolves with the action's result object; rejects with an error string |
+| `device_identity` | none | `{ alg: "ed25519", public_key, key_id }` (public half only; sent to the backend at pairing) |
+| `execute_action` | `{ requestId: string, action: DesktopAction }` | `{ payload, signature, key_id }`: the outcome (success, refusal or timeout) signed by the device key. Rejects only for a malformed request id. |
 | `set_emergency_stop` | `{ enabled: boolean }` | the new state (`boolean`) |
 
 `DesktopAction` matches `packages/protocol/src/index.ts`:
@@ -114,21 +116,20 @@ All result paths are relative to the root and use `/`. Each action runs on a blo
 error after **10 seconds**, which prevents a hang; the work itself is not cancelled and is audited when it
 finishes.
 
-### Bridge to add in the web UI (outside this package)
+### Device key and signed results
+
+On first run the app creates an Ed25519 key at `<app data>/device-key.json` (mode 0600 on Unix). The private key
+never leaves this process. A corrupt key file is moved aside (`device-key.corrupt-<time>`) and a new key is
+created; pair the desktop again afterwards.
+
+`payload` is a JSON string `{error, key_id, ok, request_id, result, signed_at_ms, v: 1}` and `signature` is
+`Ed25519(seed, "jarvis.desktop.action-result.v1\n" + payload)`, base64. The backend verifies the exact bytes it
+receives, then checks the key id, the request id, that `signed_at_ms` is within ±120 s, and that the request is
+still pending (single use). The bridge is `apps/web/src/lib/desktop-bridge.ts`:
 
 ```ts
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import type { DeviceActionRequest, DeviceActionResult } from "@jarvis/protocol";
-
-async function handleDeviceAction(req: DeviceActionRequest): Promise<DeviceActionResult> {
-  if (Date.parse(req.expires_at) < Date.now()) return { request_id: req.request_id, ok: false, error: "expired" };
-  try {
-    const result = await invoke("execute_action", { action: req.action });
-    return { request_id: req.request_id, ok: true, result };
-  } catch (e) {
-    return { request_id: req.request_id, ok: false, error: String(e) };
-  }
-}
+const signed = await invoke<SignedDeviceResult>("execute_action", { requestId: req.request_id, action: req.action });
+await post(`/api/devices/actions/${req.request_id}/result`, signed); // relayed unchanged
 ```
 
 ## The policy file

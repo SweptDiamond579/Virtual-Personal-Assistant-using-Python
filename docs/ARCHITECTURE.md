@@ -19,7 +19,9 @@
 ```
 
 ## Processes
-One API process per owner. It serves the static Next.js export, the REST API, the WebSocket, and runs the scheduler loop. In development, `next dev` (port 3000) proxies `/api/*` to the API and the browser connects its WebSocket to port 8000 directly. The single-process model is a deliberate beta simplification (D-002); the hub and rate limiter are in-memory and would move to Redis for multi-worker deployments.
+By default one API process per owner serves the static Next.js export, the REST API and the WebSocket, and runs the scheduler loop. In development, `next dev` (port 3000) proxies `/api/*` to the API and the browser connects its WebSocket to port 8000 directly.
+
+Setting `JARVIS_REDIS_URL` allows several API processes (`realtime/coordination.py`, D-015): events, approval decisions, cancellations, emergency-stop changes and desktop results travel over one Redis pub/sub channel; presence, WebSocket tickets, OAuth states and pending desktop requests are short-lived keys; conversation runs are serialised with a renewed lease lock; rate limits use a shared sliding window. Each process heartbeats and records the runs it owns, so restart recovery only fails runs whose owner is gone. The scheduler was already multi-process safe (`FOR UPDATE SKIP LOCKED`). Postgres stays the only durable store.
 
 ## Backend modules (`apps/api/jarvis`)
 | Module | Responsibility |
@@ -29,13 +31,13 @@ One API process per owner. It serves the static Next.js export, the REST API, th
 | `security/` | Argon2 passwords, sessions, CSRF, WS tickets, Fernet credential encryption, SSRF guard, rate limiter, audit log |
 | `providers/` | Provider-neutral turn interface; Anthropic (official SDK), OpenAI-compatible, scripted test double; pricing and routing |
 | `orchestrator/` | `engine.py` (runs, agent loop, budgets, cancellation, recovery, per-conversation serialisation), `executor.py` (the single tool-call path), `prompts.py` |
-| `tools/` | Tool framework, policy engine, 27 built-in tools |
+| `tools/` | Tool framework, policy engine, 38 built-in tools |
 | `services/` | Approvals, notifications, user settings, device routing, system status |
 | `memory/` | Proposal/approval pipeline, conflict detection, hybrid retrieval (pgvector pre-selection + keyword re-rank) |
 | `voice/` | Offline STT (PocketSphinx) / TTS (eSpeak NG) and OpenAI-compatible engines |
 | `workflows/` | Job creation, DB-backed scheduler, bounded workflow engine and templates |
-| `integrations/` | GitHub REST, SMTP, Playwright browser |
-| `realtime/` | In-process event hub (per-user fan-out, device-targeted events) |
+| `integrations/` | GitHub REST, SMTP, Playwright browser; `connectors/` — OAuth 2.0 (Google, Microsoft 365, Notion, Slack), provider API calls, ICS feeds and the aggregate calendar |
+| `realtime/` | Event hub (per-user fan-out, device-targeted events) and optional Redis coordination |
 | `api/` | Routers: auth, realtime, chat/runs/tools/approvals, knowledge, automation, system |
 
 ## A chat turn, end to end
@@ -51,10 +53,10 @@ One API process per owner. It serves the static Next.js export, the REST API, th
 - `components/shell` — navigation, command bar (cmdk), notifications, toasts; `components/approvals.tsx` — approval cards and dock.
 - `app/(app)/*` — the ten workspaces; `app/login` — sign-in and first-run setup; `app/dev/core` — visual review harness.
 - `lib/voice.ts` — push-to-talk capture (AudioWorklet → 16 kHz WAV), analysers for real input/output levels, server or browser STT/TTS.
-- `lib/desktop-bridge.ts` — relays device actions to Tauri `invoke("execute_action")` and mirrors the emergency stop.
+- `lib/desktop-bridge.ts` — relays device actions to Tauri `invoke("execute_action")`, forwards the signed result unchanged, registers the device public key at pairing and mirrors the emergency stop.
 
 ## Desktop (`apps/desktop`)
-The Tauri window loads the JARVIS server URL. Three commands (`desktop_info`, `execute_action`, `set_emergency_stop`) are granted only to the main window on `http://127.0.0.1:*`/`http://localhost:*`. All enforcement lives in the pure-Rust `jarvis-desktop-policy` crate (path sandboxing, app allow-list with fixed argv, size limits, timeouts, JSONL audit). See `apps/desktop/README.md`.
+The Tauri window loads the JARVIS server URL. Four commands (`desktop_info`, `device_identity`, `execute_action`, `set_emergency_stop`) are granted only to the main window on `http://127.0.0.1:*`/`http://localhost:*`. All enforcement lives in the pure-Rust `jarvis-desktop-policy` crate (path sandboxing, app allow-list with fixed argv, size limits, timeouts, JSONL audit, Ed25519 device identity). `execute_action` returns `{payload, signature, key_id}`: the outcome signed over `"jarvis.desktop.action-result.v1\n" + payload`, which the backend verifies against the key registered at pairing (D-016). See `apps/desktop/README.md`.
 
 ## Data model highlights
 `runs`/`run_steps` (execution traces), `approvals` (argument-bound), `messages.blocks` (provider-neutral replay blocks), `memories` (pgvector `vector` column + provenance, conflicts, privacy), `scheduled_jobs`/`job_runs`, `integrations` (encrypted tokens), `audit_logs`, `usage_records`, `user_settings`, `feedback`.
