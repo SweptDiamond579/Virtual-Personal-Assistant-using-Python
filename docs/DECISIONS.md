@@ -16,7 +16,7 @@
 
 **D-008 — Desktop actions are relayed, enforced in Rust.** The backend never executes desktop actions; it routes requests to the paired desktop's session, whose Tauri layer validates them against a local, user-edited policy file. Capabilities are scoped to localhost origins only.
 
-**D-009 — PostgreSQL + pgvector; no Redis yet.** Jobs use `FOR UPDATE SKIP LOCKED` leases in Postgres. Redis would only be needed for multi-process fan-out.
+**D-009 — PostgreSQL + pgvector as the system of record.** Jobs use `FOR UPDATE SKIP LOCKED` leases in Postgres, so the scheduler is already safe with several processes. Redis is optional and holds only ephemeral coordination state (D-015).
 
 **D-010 — Offline-first voice defaults.** PocketSphinx STT and eSpeak NG TTS run locally (no audio leaves the server); WAV playback through Web Audio lets the core react to real speech amplitude. Cloud Whisper/TTS via OpenAI-compatible endpoints and browser engines are opt-in.
 
@@ -27,3 +27,5 @@
 **D-013 — Model routing heuristic.** With routing `auto`, short requests without complexity keywords use the fast model at low effort (user-requested cost control); everything else uses the primary model. Configurable to `fixed`.
 
 **D-014 — Zustand v5 selectors.** Selectors that derive arrays must use `useShallow`; unstable references caused infinite render loops (found in browser testing).
+
+**D-015 — Optional Redis for multi-process coordination.** A single API process needs nothing beyond Postgres. Setting `JARVIS_REDIS_URL` lets several processes serve one owner: realtime events, approval decisions, run cancellation, emergency-stop changes and desktop results go over one pub/sub channel; desktop presence, single-use WebSocket tickets and pending desktop requests are short-lived keys; per-conversation run serialisation uses a lease lock that is renewed while held and released only by its holder; the rate limiter's sliding window is a shared sorted set, falling back to the in-process window (never failing open) if Redis is briefly unreachable. Each process records the runs it executes and keeps a heartbeat key, so a restarting process fails only runs whose owner is dead, never a live sibling's work. A configured but unreachable Redis is a startup error rather than a silent split-brain. Redis persistence is disabled: nothing in it is durable state.

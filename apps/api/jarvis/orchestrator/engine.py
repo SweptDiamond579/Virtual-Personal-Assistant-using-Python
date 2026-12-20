@@ -17,7 +17,7 @@ import asyncio
 from datetime import UTC, datetime, time, timedelta
 from typing import Any
 
-from sqlalchemy import func, select, update
+from sqlalchemy import func, or_, select, update
 
 from jarvis.config import get_settings
 from jarvis.db.models import Approval, Conversation, Message, Run, UsageRecord
@@ -41,6 +41,7 @@ from jarvis.providers.base import (
     TurnComplete,
     TurnRequest,
 )
+from jarvis.realtime.coordination import coordinator
 from jarvis.realtime.hub import hub
 from jarvis.schemas import ChatMessageDTO, RunSummary
 from jarvis.services import approvals
@@ -277,7 +278,16 @@ async def run_command(*, user_id: str, tool: str, args: dict[str, Any], client_k
 
 
 def _spawn(run_id: str, coro: Any) -> None:
-    task = asyncio.create_task(coro, name=f"run-{run_id}")
+    async def owned() -> None:
+        # Record which process executes the run, so a restarting sibling process
+        # never fails it as "interrupted" while it is still alive.
+        await coordinator.claim_run(run_id)
+        try:
+            await coro
+        finally:
+            await coordinator.release_run(run_id)
+
+    task = asyncio.create_task(owned(), name=f"run-{run_id}")
     _tasks[run_id] = task
     task.add_done_callback(lambda _t: _tasks.pop(run_id, None))
 
@@ -286,9 +296,22 @@ async def cancel_run(run_id: str) -> bool:
     task = _tasks.get(run_id)
     await approvals.cancel_for_run(run_id)
     if task is None:
+        # The run may be executing in another API process.
+        if await coordinator.runs_owned_by_live_instances([run_id]):
+            await coordinator.publish("run.cancel", {"run_id": run_id})
+            return True
         return False
     task.cancel()
     return True
+
+
+def _on_remote_cancel(payload: dict[str, Any]) -> None:
+    task = _tasks.get(str(payload.get("run_id")))
+    if task is not None:
+        task.cancel()
+
+
+coordinator.on("run.cancel", _on_remote_cancel)
 
 
 async def cancel_all(user_id: str) -> int:
@@ -318,17 +341,33 @@ async def wait_for_run(run_id: str, timeout: float = 30.0) -> None:
 
 
 async def recover_interrupted() -> None:
-    """After a restart, nothing that was in flight is resumed or repeated automatically."""
+    """After a restart, nothing that was in flight is resumed or repeated automatically.
+
+    With several API processes, runs still owned by another live process are left alone."""
     async with db_session() as db:
         now = datetime.now(UTC)
-        await db.execute(
-            update(Run)
-            .where(Run.status.in_(["queued", "running", "waiting_approval"]))
-            .values(
-                status="failed", error="Interrupted by a server restart; not retried automatically.", finished_at=now
-            )
+        in_flight = (
+            (await db.execute(select(Run.id).where(Run.status.in_(["queued", "running", "waiting_approval"]))))
+            .scalars()
+            .all()
         )
-        await db.execute(update(Approval).where(Approval.status == "pending").values(status="expired", decided_at=now))
+        alive = await coordinator.runs_owned_by_live_instances(list(in_flight))
+        orphaned = [rid for rid in in_flight if rid not in alive]
+        if orphaned:
+            await db.execute(
+                update(Run)
+                .where(Run.id.in_(orphaned))
+                .values(
+                    status="failed",
+                    error="Interrupted by a server restart; not retried automatically.",
+                    finished_at=now,
+                )
+            )
+        pending = update(Approval).where(Approval.status == "pending")
+        if alive:
+            # Keep approvals that live runs elsewhere are waiting on; expire the rest.
+            pending = pending.where(or_(Approval.run_id.is_(None), Approval.run_id.not_in(alive)))
+        await db.execute(pending.values(status="expired", decided_at=now))
         await db.commit()
 
 
@@ -378,9 +417,6 @@ async def _run_command(run_id: str, user_id: str, tool: str, args: dict[str, Any
         await _finish(run_id, "failed", f"Internal error: {type(exc).__name__}")
 
 
-_conversation_locks: dict[str, asyncio.Lock] = {}
-
-
 async def _run_chat(run_id: str, text: str, client_kind: str | None, origin: str = "user") -> None:
     """Runs in one conversation are serialised: a conversation's history is append-only and
     must never interleave the turns of two concurrent runs."""
@@ -389,9 +425,8 @@ async def _run_chat(run_id: str, text: str, client_kind: str | None, origin: str
         conversation_id = run.conversation_id if run else None
     if conversation_id is None:
         return await _run_chat_locked(run_id, text, client_kind, origin)
-    lock = _conversation_locks.setdefault(conversation_id, asyncio.Lock())
     try:
-        async with lock:
+        async with coordinator.lock(f"conversation:{conversation_id}"):
             await _run_chat_locked(run_id, text, client_kind, origin)
     except asyncio.CancelledError:
         # Cancelled while still queued behind another run.

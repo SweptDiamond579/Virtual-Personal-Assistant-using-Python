@@ -16,6 +16,7 @@ from sqlalchemy import select, update
 from jarvis.config import get_settings
 from jarvis.db.models import Approval
 from jarvis.db.session import db_session
+from jarvis.realtime.coordination import coordinator
 from jarvis.realtime.hub import hub
 from jarvis.schemas import ApprovalDTO
 from jarvis.security.audit import audit
@@ -106,10 +107,25 @@ async def _finalize(approval_id: str, status: str, session_id: str | None) -> Ap
         await db.commit()
     if a is not None:
         hub.publish(a.user_id, "approval.resolved", {"approval": to_dto(a)}, run_id=a.run_id)
-        ev = _waiters.get(approval_id)
-        if ev:
-            ev.set()
+        _wake(approval_id)
+        await coordinator.publish("approval.decided", {"approval_id": approval_id})
     return a
+
+
+def _wake(approval_id: str) -> None:
+    ev = _waiters.get(approval_id)
+    if ev:
+        ev.set()
+
+
+def _on_remote_decision(payload: dict[str, Any]) -> None:
+    """Another API process decided an approval a run in THIS process may be waiting on."""
+    approval_id = payload.get("approval_id")
+    if isinstance(approval_id, str):
+        _wake(approval_id)
+
+
+coordinator.on("approval.decided", _on_remote_decision)
 
 
 async def decide(

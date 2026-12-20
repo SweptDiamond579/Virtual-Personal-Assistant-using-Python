@@ -17,5 +17,19 @@ services:
       interval: 5s
       retries: 10
 
+  # Optional: only needed to run several API processes (set JARVIS_REDIS_URL=redis://127.0.0.1:6379/0).
+  # Start with: docker compose --profile multiprocess up -d
+  redis:
+    image: redis:7-alpine
+    profiles: ["multiprocess"]
+    restart: unless-stopped
+    command: ["redis-server", "--save", "", "--appendonly", "no"]   # coordination state is ephemeral
+    ports:
+      - "127.0.0.1:6379:6379"                  # bound to localhost only
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      retries: 10
+
 volumes:
   jarvis-pg:

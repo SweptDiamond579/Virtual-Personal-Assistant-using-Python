@@ -45,9 +45,30 @@ async def database() -> AsyncIterator[None]:
     yield
 
 
+@pytest.fixture(scope="session", autouse=True)
+async def redis_coordination() -> AsyncIterator[None]:
+    """With TEST_WITH_REDIS=<url>, the whole suite runs with multi-process coordination enabled."""
+    url = os.environ.get("TEST_WITH_REDIS")
+    if not url:
+        yield
+        return
+    from jarvis.realtime.coordination import coordinator
+
+    await coordinator.start(url)
+    await coordinator.redis.flushdb()
+    await coordinator._beat()
+    yield
+    await coordinator.stop()
+
+
 @pytest.fixture(autouse=True)
 async def clean_tables() -> AsyncIterator[None]:
     limiter.clear()
+    from jarvis.realtime.coordination import PREFIX, coordinator
+
+    if coordinator.enabled:
+        async for key in coordinator.redis.scan_iter(match=PREFIX + "rl:*"):
+            await coordinator.redis.delete(key)
     engine = get_engine()
     async with engine.begin() as conn:
         tables = ", ".join(t.name for t in reversed(Base.metadata.sorted_tables))

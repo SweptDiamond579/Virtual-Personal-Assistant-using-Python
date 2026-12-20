@@ -127,7 +127,7 @@ async def system_status(user_id: str) -> SystemStatus:
             detail="SMTP configured" if smtp_configured() else "SMTP not configured",
         )
     )
-    desktop = online_desktop(user_id)
+    desktop = await online_desktop(user_id)
     services.append(
         ServiceHealth(
             name="desktop",

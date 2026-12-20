@@ -41,6 +41,8 @@ class Settings(BaseSettings):
     jarvis_session_ttl_hours: int = 24 * 7
     jarvis_data_dir: Path = API_ROOT / "data"
     jarvis_web_dist: Path = REPO_ROOT / "apps" / "web" / "out"
+    # Optional: enables multi-process coordination (event fan-out, presence, locks, rate limits).
+    jarvis_redis_url: SecretStr | None = None
 
     # --- AI providers ---------------------------------------------------
     jarvis_ai_provider: Literal["anthropic", "openai_compatible", "scripted", "none"] | None = None

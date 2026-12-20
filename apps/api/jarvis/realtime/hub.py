@@ -1,8 +1,10 @@
-"""In-process realtime event hub.
+"""Realtime event hub.
 
 Every connected WebSocket registers a subscriber queue. Events are fanned out
 to all live sessions of the owning user; `device.action.request` events go only
-to sessions of the targeted desktop device.
+to sessions of the targeted desktop device. With Redis coordination enabled,
+each event is also relayed to the other API processes, which deliver it to
+their own local subscribers.
 """
 
 from __future__ import annotations
@@ -16,6 +18,7 @@ from typing import Any
 from pydantic import BaseModel
 
 from jarvis.logging import get_logger
+from jarvis.realtime.coordination import coordinator
 from jarvis.schemas import SERVER_EVENT_TYPES
 
 log = get_logger("realtime")
@@ -56,7 +59,12 @@ class EventHub:
         self._subs.discard(sub)
 
     def online_devices(self, user_id: str) -> set[str]:
+        """Desktop devices connected to THIS process."""
         return {s.device_id for s in self._subs if s.user_id == user_id and s.device_id}
+
+    async def online_devices_all(self, user_id: str) -> set[str]:
+        """Desktop devices connected to any API process."""
+        return self.online_devices(user_id) | await coordinator.remote_devices(user_id)
 
     def connected_sessions(self, user_id: str) -> int:
         return sum(1 for s in self._subs if s.user_id == user_id)
@@ -81,6 +89,11 @@ class EventHub:
             "conversation_id": conversation_id,
             "data": _jsonable(data),
         }
+        self._deliver(user_id, event, device_id)
+        coordinator.publish_nowait("event", {"user_id": user_id, "device_id": device_id, "event": event})
+        return event
+
+    def _deliver(self, user_id: str, event: dict[str, Any], device_id: str | None) -> None:
         self._history.append({"user_id": user_id, **event})
         if len(self._history) > 2000:
             del self._history[:500]
@@ -94,10 +107,18 @@ class EventHub:
             except asyncio.QueueFull:
                 sub.dropped += 1
                 log.warning("subscriber queue full; dropping event", session=sub.session_id)
-        return event
+
+    def deliver_remote(self, payload: dict[str, Any]) -> None:
+        """An event published by another API process."""
+        event = payload.get("event")
+        user_id = payload.get("user_id")
+        if not isinstance(event, dict) or not isinstance(user_id, str) or event.get("type") not in SERVER_EVENT_TYPES:
+            return
+        self._deliver(user_id, event, payload.get("device_id"))
 
     def recent(self, user_id: str, types: set[str] | None = None) -> list[dict[str, Any]]:
         return [e for e in self._history if e["user_id"] == user_id and (types is None or e["type"] in types)]
 
 
 hub = EventHub()
+coordinator.on("event", hub.deliver_remote)

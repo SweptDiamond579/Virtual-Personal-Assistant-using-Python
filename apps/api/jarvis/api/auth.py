@@ -70,7 +70,7 @@ async def auth_state(request: Request, db: AsyncSession = Depends(get_db)) -> di
 @router.post("/setup")
 async def setup(body: SetupBody, request: Request, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
     ip = client_ip(request)
-    if not limiter.hit(f"setup:{ip}", limit=5, window_s=300):
+    if not await limiter.hit(f"setup:{ip}", limit=5, window_s=300):
         raise HTTPException(status.HTTP_429_TOO_MANY_REQUESTS, "too many attempts")
     expected = get_settings().jarvis_setup_token
     if expected is None or not expected.get_secret_value():
@@ -95,7 +95,7 @@ async def setup(body: SetupBody, request: Request, response: Response, db: Async
 @router.post("/login")
 async def login(body: LoginBody, request: Request, response: Response, db: AsyncSession = Depends(get_db)) -> dict:
     ip = client_ip(request)
-    if not limiter.hit(f"login:ip:{ip}", limit=10, window_s=300) or not limiter.hit(
+    if not await limiter.hit(f"login:ip:{ip}", limit=10, window_s=300) or not await limiter.hit(
         f"login:user:{body.username.lower()}", limit=10, window_s=300
     ):
         await audit(

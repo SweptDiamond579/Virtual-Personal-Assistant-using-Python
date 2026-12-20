@@ -51,7 +51,7 @@ class PairBody(BaseModel):
 async def pair(
     body: PairBody, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
 ) -> dict:
-    if not limiter.hit(f"pair:{ctx.user.id}", limit=10, window_s=600):
+    if not await limiter.hit(f"pair:{ctx.user.id}", limit=10, window_s=600):
         raise HTTPException(429, "too many attempts")
     d = await db.execute(
         select(Device).where(
@@ -75,7 +75,7 @@ async def pair(
 
 @router.get("/devices")
 async def list_devices(ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)) -> list:
-    online = hub.online_devices(ctx.user.id)
+    online = await hub.online_devices_all(ctx.user.id)
     rows = (
         (
             await db.execute(
@@ -114,7 +114,7 @@ class ActionResult(BaseModel):
 async def action_result(request_id: str, body: ActionResult, ctx: SessionContext = Depends(current_session)) -> dict:
     if ctx.client_kind != "desktop":
         raise HTTPException(403, "only a paired desktop session may report action results")
-    accepted = device_service.submit_result(
+    accepted = await device_service.submit_result(
         request_id, user_id=ctx.user.id, device_id=ctx.session.device_id, result=body.model_dump()
     )
     if not accepted:

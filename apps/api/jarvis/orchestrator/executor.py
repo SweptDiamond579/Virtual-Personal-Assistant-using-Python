@@ -44,7 +44,7 @@ class ExecOutcome:
 async def unmet_requirements(spec: ToolSpec, user_id: str) -> list[str]:
     missing: list[str] = []
     for req in sorted(spec.requires):
-        if req == "desktop" and online_desktop(user_id) is None:
+        if req == "desktop" and await online_desktop(user_id) is None:
             missing.append("no paired desktop companion is online")
         elif req == "github" and await get_token(user_id) is None:
             missing.append("GitHub is not connected")

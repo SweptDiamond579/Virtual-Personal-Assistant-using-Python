@@ -13,6 +13,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from jarvis.db.models import UserSetting
+from jarvis.realtime.coordination import coordinator
 from jarvis.tools.policy import DEFAULT_WEB_ALLOWLIST
 
 DEFAULTS: dict[str, Any] = {
@@ -75,3 +76,12 @@ def emergency_stop_active(user_id: str) -> bool:
 async def set_emergency_stop(db: AsyncSession, user_id: str, active: bool) -> None:
     _emergency[user_id] = active
     await set_setting(db, user_id, "emergency_stop", active)
+    await coordinator.publish("emergency", {"user_id": user_id, "active": active})
+
+
+def _on_remote_emergency(payload: dict[str, Any]) -> None:
+    if isinstance(payload.get("user_id"), str):
+        _emergency[payload["user_id"]] = bool(payload.get("active"))
+
+
+coordinator.on("emergency", _on_remote_emergency)

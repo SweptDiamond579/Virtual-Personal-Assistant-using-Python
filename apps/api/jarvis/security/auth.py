@@ -11,7 +11,6 @@
 from __future__ import annotations
 
 import secrets
-import time
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 
@@ -22,6 +21,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from jarvis.config import get_settings
 from jarvis.db.models import AuthSession, User
 from jarvis.db.session import get_db
+from jarvis.realtime.coordination import coordinator
 from jarvis.security.crypto import constant_time_eq, new_token, token_hash
 
 SESSION_COOKIE = "jarvis_session"
@@ -138,26 +138,21 @@ def origin_allowed(origin: str | None) -> bool:
 # WebSocket tickets (single use, 30 s)
 # ---------------------------------------------------------------------------
 
-_tickets: dict[str, tuple[str, float]] = {}
 TICKET_TTL_S = 30.0
 
 
-def issue_ws_ticket(session_id: str) -> str:
-    now = time.monotonic()
-    for k, (_, exp) in list(_tickets.items()):
-        if exp < now:
-            _tickets.pop(k, None)
+async def issue_ws_ticket(session_id: str) -> str:
+    """Single-use, 30-second WebSocket ticket (shared across processes when Redis is enabled)."""
     ticket = secrets.token_urlsafe(24)
-    _tickets[ticket] = (session_id, now + TICKET_TTL_S)
+    await coordinator.put(f"ws-ticket:{ticket}", {"session_id": session_id}, ttl_s=TICKET_TTL_S)
     return ticket
 
 
-def redeem_ws_ticket(ticket: str) -> str | None:
-    entry = _tickets.pop(ticket, None)
-    if entry is None:
+async def redeem_ws_ticket(ticket: str) -> str | None:
+    if not ticket or len(ticket) > 64:
         return None
-    session_id, exp = entry
-    return session_id if exp >= time.monotonic() else None
+    entry = await coordinator.take(f"ws-ticket:{ticket}")
+    return entry.get("session_id") if entry else None
 
 
 async def session_by_id(db: AsyncSession, session_id: str) -> SessionContext | None:

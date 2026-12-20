@@ -156,6 +156,11 @@ async def test_github_live_public_repo(owner: AuthedClient) -> None:
     assert isinstance(data["pull_requests"], list) and isinstance(data["workflow_runs"], list)
 
 
+@pytest.mark.skipif(
+    bool(os.environ.get("TEST_WITH_REDIS")),
+    reason="Starlette's TestClient runs WebSockets on its own event loop, which cannot share the Redis pool; "
+    "cross-process tickets are covered in test_coordination.py",
+)
 def test_websocket_requires_ticket_and_origin() -> None:
     from starlette.testclient import TestClient
     from starlette.websockets import WebSocketDisconnect

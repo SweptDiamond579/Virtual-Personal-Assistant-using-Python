@@ -18,6 +18,7 @@ from jarvis.config import get_settings
 from jarvis.db.session import db_session, dispose_engine
 from jarvis.logging import configure_logging, get_logger
 from jarvis.orchestrator.engine import recover_interrupted
+from jarvis.realtime.coordination import coordinator
 from jarvis.services.settings_store import load_emergency_flags
 from jarvis.workflows.scheduler import release_stale_leases, scheduler_loop
 
@@ -55,6 +56,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     configure_logging(json_logs=s.is_production)
     s.jarvis_data_dir.mkdir(parents=True, exist_ok=True)
     s.secret_key_bytes()  # fail fast in production without a secret
+    await coordinator.start(s.jarvis_redis_url.get_secret_value() if s.jarvis_redis_url else None)
     async with db_session() as db:
         await load_emergency_flags(db)
     await recover_interrupted()
@@ -70,6 +72,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
         task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await task
+    await coordinator.stop()
     await dispose_engine()
 
 

@@ -8,6 +8,7 @@ from fastapi import APIRouter, Depends, WebSocket, WebSocketDisconnect
 
 from jarvis.config import get_settings
 from jarvis.db.session import db_session
+from jarvis.realtime.coordination import coordinator
 from jarvis.realtime.hub import Subscriber, hub
 from jarvis.security.auth import (
     SessionContext,
@@ -24,7 +25,7 @@ router = APIRouter(tags=["realtime"])
 
 @router.post("/api/realtime/ticket")
 async def ticket(ctx: SessionContext = Depends(current_session)) -> dict:
-    return {"ticket": issue_ws_ticket(ctx.session.id), "expires_in": 30}
+    return {"ticket": await issue_ws_ticket(ctx.session.id), "expires_in": 30}
 
 
 @router.websocket("/api/ws")
@@ -32,7 +33,7 @@ async def websocket(ws: WebSocket) -> None:
     if not origin_allowed(ws.headers.get("origin")):
         await ws.close(code=4403)
         return
-    session_id = redeem_ws_ticket(ws.query_params.get("ticket", ""))
+    session_id = await redeem_ws_ticket(ws.query_params.get("ticket", ""))
     if session_id is None:
         await ws.close(code=4401)
         return
@@ -49,6 +50,7 @@ async def websocket(ws: WebSocket) -> None:
         device_id=ctx.session.device_id,
     )
     hub.subscribe(sub)
+    await coordinator.presence_add(ctx.user.id, ctx.session.id, ctx.session.device_id)
     await ws.send_json(
         {
             "type": "hello",
@@ -96,5 +98,6 @@ async def websocket(ws: WebSocket) -> None:
             with contextlib.suppress(BaseException):
                 await t
         hub.unsubscribe(sub)
+        await coordinator.presence_remove(ctx.user.id, ctx.session.id)
         if sub.device_id:
             hub.publish(ctx.user.id, "system.status", {"status": await system_status(ctx.user.id)})

@@ -328,7 +328,7 @@ async def security_overview(ctx: SessionContext = Depends(current_session), db: 
 
 @router.post("/voice/transcribe")
 async def transcribe(audio: UploadFile = File(...), ctx: SessionContext = Depends(current_session)) -> dict:
-    if not limiter.hit(f"stt:{ctx.user.id}", limit=30, window_s=60):
+    if not await limiter.hit(f"stt:{ctx.user.id}", limit=30, window_s=60):
         raise HTTPException(429, "too many requests")
     data = await audio.read(voice.MAX_AUDIO_BYTES + 1)
     try:
@@ -346,7 +346,7 @@ class SpeakBody(BaseModel):
 
 @router.post("/voice/speak")
 async def speak(body: SpeakBody, ctx: SessionContext = Depends(current_session)) -> Response:
-    if not limiter.hit(f"tts:{ctx.user.id}", limit=60, window_s=60):
+    if not await limiter.hit(f"tts:{ctx.user.id}", limit=60, window_s=60):
         raise HTTPException(429, "too many requests")
     try:
         audio, mime = await voice.synthesize(body.text, voice=body.voice, rate=body.rate)

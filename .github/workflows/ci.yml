@@ -30,6 +30,13 @@ jobs:
         ports: ["5432:5432"]
         options: >-
           --health-cmd "pg_isready -U jarvis" --health-interval 5s --health-timeout 5s --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports: ["6379:6379"]
+        options: >-
+          --health-cmd "redis-cli ping" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      REQUIRE_REDIS: "1"  # the multi-process coordination tests must run, never skip
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v6
@@ -41,6 +48,11 @@ jobs:
       - working-directory: apps/api
         run: uv run ruff check jarvis tests && uv run ruff format --check jarvis tests
       - working-directory: apps/api
+        run: uv run pytest -q
+      - name: Full suite again with multi-process Redis coordination enabled
+        working-directory: apps/api
+        env:
+          TEST_WITH_REDIS: redis://127.0.0.1:6379/14
         run: uv run pytest -q
       - name: Migrations apply cleanly and match the models (fresh database)
         working-directory: apps/api

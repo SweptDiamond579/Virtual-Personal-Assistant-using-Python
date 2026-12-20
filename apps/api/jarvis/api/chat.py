@@ -28,7 +28,7 @@ class ChatBody(BaseModel):
 
 @router.post("/chat")
 async def chat(body: ChatBody, ctx: SessionContext = Depends(current_session)) -> dict:
-    if not limiter.hit(f"chat:{ctx.user.id}", limit=30, window_s=60):
+    if not await limiter.hit(f"chat:{ctx.user.id}", limit=30, window_s=60):
         raise HTTPException(429, "too many requests")
     try:
         run, msg = await engine.start_chat(
@@ -178,7 +178,7 @@ class CommandBody(BaseModel):
 
 @router.post("/commands")
 async def command(body: CommandBody, ctx: SessionContext = Depends(current_session)) -> dict:
-    if not limiter.hit(f"cmd:{ctx.user.id}", limit=60, window_s=60):
+    if not await limiter.hit(f"cmd:{ctx.user.id}", limit=60, window_s=60):
         raise HTTPException(429, "too many requests")
     try:
         run = await engine.run_command(user_id=ctx.user.id, tool=body.tool, args=body.args, client_kind=ctx.client_kind)

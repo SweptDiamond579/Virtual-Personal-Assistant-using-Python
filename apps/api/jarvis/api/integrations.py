@@ -44,7 +44,7 @@ async def integrations(ctx: SessionContext = Depends(current_session), db: Async
         .first()
     )
     s = get_settings()
-    desktop = device_service.online_desktop(ctx.user.id)
+    desktop = await device_service.online_desktop(ctx.user.id)
     return [
         {
             "id": "github",
@@ -117,7 +117,7 @@ class GitHubConnect(BaseModel):
 async def connect_github(
     body: GitHubConnect, ctx: SessionContext = Depends(current_session), db: AsyncSession = Depends(get_db)
 ) -> dict:
-    if not limiter.hit(f"gh-connect:{ctx.user.id}", limit=10, window_s=300):
+    if not await limiter.hit(f"gh-connect:{ctx.user.id}", limit=10, window_s=300):
         raise HTTPException(429, "too many attempts")
     try:
         info = await github.validate_token(body.token.strip())
